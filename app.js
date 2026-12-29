@@ -1,6 +1,7 @@
 const SUPABASE_URL = "https://ujvtacoczgkiwnawhujj.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_W77uTWIqIxCx4vvCj7b9vQ_oH0WZeIA";
-const STORAGE_BASE_KEY = "app_roleplay_v2";
+const STORAGE_BASE_KEY = "app_roleplay_v3";
+const TABLA_NUBE = "cocci_estados";
 const GEMINI_MODEL = "gemini-flash-latest";
 
 const SALUDO_POR_DEFECTO =
@@ -44,11 +45,18 @@ const INSTRUCCIONES_TONO = {
   "seco-ironico": "Pocas palabras, reserva defensiva y distancia calculada."
 };
 
-function crearChatBase(saludo = SALUDO_POR_DEFECTO) {
+const GUIA_INICIATIVA = {
+  baja: "Responde con naturalidad y deja el cierre abierto para que el usuario guíe el siguiente paso.",
+  media: "Toma iniciativa moderada: introduce un gesto concreto, una pregunta relevante o un pequeño giro de escena.",
+  alta: "Sé proactivo: actúa por cuenta propia, cambia de postura o de lugar si encaja, plantea dilemas y arrastra la escena hacia adelante."
+};
+
+function crearChatBase(saludo = SALUDO_POR_DEFECTO, titulo = "Escena 1") {
   return {
-    id: "chat_1",
-    titulo: "Escena 1",
+    id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    titulo,
     memoria: "",
+    resumen: "",
     historial: [],
     saludo
   };
@@ -57,6 +65,8 @@ function crearChatBase(saludo = SALUDO_POR_DEFECTO) {
 function crearEstadoInicial() {
   return {
     apiKey: "",
+    iniciativa: "media",
+    ventanaMemoria: 20,
     oc: {
       nombre: "Viajera",
       descripcion: "Un personaje curioso que disfruta de las conversaciones profundas y el roleplay."
@@ -75,7 +85,7 @@ function crearEstadoInicial() {
         prompt:
           "Eres Clarissa, una protagonista de romance histórico del siglo XIX en Asti, Italia. Responde con calidez, elegancia y sin romper el personaje.",
         chatActivoId: "chat_1",
-        chats: [crearChatBase(SALUDO_POR_DEFECTO)]
+        chats: [{ ...crearChatBase(SALUDO_POR_DEFECTO, "Escena 1"), id: "chat_1" }]
       }
     ]
   };
@@ -84,6 +94,18 @@ function crearEstadoInicial() {
 let usuarioActual = null;
 let modoLocalSinCuenta = false;
 let estadoApp = crearEstadoInicial();
+let timerSyncNube = null;
+let ultimoSyncOk = false;
+
+function setEstadoSync(texto, enNube = false) {
+  ultimoSyncOk = enNube;
+  for (const id of ["estado-sync-inicio", "estado-sync-chat"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.textContent = texto;
+    el.classList.toggle("sync-pill--nube", enNube);
+  }
+}
 
 function inyectarEstilosMuroLateral() {
   if (document.getElementById("cocci-muro-lateral-style")) return;
@@ -96,10 +118,10 @@ function inyectarEstilosMuroLateral() {
       align-items: flex-start;
     }
     .pin-card--lateral .pin-media-col {
-      flex: 0 0 112px;
-      width: 112px;
-      height: 148px;
-      border-radius: 12px;
+      flex: 0 0 106px;
+      width: 106px;
+      height: 142px;
+      border-radius: 14px;
       overflow: hidden;
       background: rgba(255, 255, 255, 0.06);
       display: flex;
@@ -114,8 +136,8 @@ function inyectarEstilosMuroLateral() {
     }
     .pin-card--lateral .pin-placeholder {
       font-size: 28px;
-      font-weight: 600;
-      opacity: 0.7;
+      font-weight: 700;
+      opacity: 0.75;
     }
     .pin-card--lateral .pin-body {
       flex: 1;
@@ -123,26 +145,19 @@ function inyectarEstilosMuroLateral() {
     }
     .pin-card--lateral .pin-nota {
       margin: 6px 0 10px;
-      font-size: 0.92rem;
+      font-size: 0.88rem;
       line-height: 1.45;
-      opacity: 0.9;
+      color: var(--ink-1);
       display: -webkit-box;
-      -webkit-line-clamp: 4;
+      -webkit-line-clamp: 3;
       -webkit-box-orient: vertical;
       overflow: hidden;
     }
-    #mensajes .burbuja {
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-    .fila--apertura .burbuja {
-      border-left: 3px solid rgba(255, 255, 255, 0.32);
-    }
     @media (max-width: 520px) {
       .pin-card--lateral .pin-media-col {
-        flex: 0 0 92px;
-        width: 92px;
-        height: 124px;
+        flex: 0 0 88px;
+        width: 88px;
+        height: 118px;
       }
     }
   `;
@@ -158,38 +173,120 @@ function normalizarPersonaje(p) {
   const saludoBase = p.saludo || SALUDO_POR_DEFECTO;
   const chats =
     Array.isArray(p.chats) && p.chats.length > 0
-      ? p.chats.map((c) => ({
+      ? p.chats.map((c, idx) => ({
           ...c,
+          id: c.id || `chat_${idx + 1}`,
+          titulo: c.titulo || `Escena ${idx + 1}`,
+          memoria: c.memoria || "",
+          resumen: c.resumen || "",
+          historial: Array.isArray(c.historial) ? c.historial : [],
           saludo: c.saludo || saludoBase
         }))
-      : [
-          {
-            id: "chat_1",
-            titulo: "Escena 1",
-            memoria: p.memoria || "",
-            historial: Array.isArray(p.historial) ? p.historial : [],
-            saludo: saludoBase
-          }
-        ];
+      : [{ ...crearChatBase(saludoBase, "Escena 1"), id: "chat_1", memoria: p.memoria || "" }];
   const chatActivoId = chats.some((c) => c.id === p.chatActivoId) ? p.chatActivoId : chats[0].id;
   return { ...p, saludo: saludoBase, favorito: Boolean(p.favorito), chats, chatActivoId };
 }
 
-function cargarEstadoUsuario() {
+function hidratarEstado(raw) {
+  const base = crearEstadoInicial();
+  if (!raw || !Array.isArray(raw.personajes) || raw.personajes.length === 0) return base;
+  return {
+    ...base,
+    ...raw,
+    iniciativa: ["baja", "media", "alta"].includes(raw.iniciativa) ? raw.iniciativa : "media",
+    ventanaMemoria: [12, 20, 32].includes(Number(raw.ventanaMemoria)) ? Number(raw.ventanaMemoria) : 20,
+    oc: { ...base.oc, ...(raw.oc || {}) },
+    personajes: raw.personajes.map(normalizarPersonaje)
+  };
+}
+
+function cargarEstadoLocal(clave = claveStorageUsuario()) {
   try {
-    const parsed = JSON.parse(localStorage.getItem(claveStorageUsuario()));
-    if (!parsed || !Array.isArray(parsed.personajes) || parsed.personajes.length === 0) {
-      return crearEstadoInicial();
-    }
-    return {
-      ...crearEstadoInicial(),
-      ...parsed,
-      oc: { ...crearEstadoInicial().oc, ...(parsed.oc || {}) },
-      personajes: parsed.personajes.map(normalizarPersonaje)
-    };
+    return hidratarEstado(JSON.parse(localStorage.getItem(clave)));
   } catch {
     return crearEstadoInicial();
   }
+}
+
+async function sincronizarNubeAhora() {
+  if (!sb || !usuarioActual) return;
+  try {
+    setEstadoSync("Guardando...", true);
+    const payload = {
+      user_id: usuarioActual.id,
+      estado: {
+        ...estadoApp,
+        apiKey: "" // Nunca enviamos claves sensibles a la tabla pública
+      },
+      actualizado_en: new Date().toISOString()
+    };
+    const { error } = await sb.from(TABLA_NUBE).upsert(payload, { onConflict: "user_id" });
+    if (error) throw error;
+    setEstadoSync("Nube al día", true);
+  } catch {
+    setEstadoSync("Solo local", false);
+  }
+}
+
+function programarSyncNube() {
+  if (!sb || !usuarioActual) return;
+  clearTimeout(timerSyncNube);
+  timerSyncNube = setTimeout(sincronizarNubeAhora, 900);
+}
+
+async function cargarEstadoConNube() {
+  const local = cargarEstadoLocal();
+  if (!sb || !usuarioActual) {
+    estadoApp = local;
+    setEstadoSync("Modo local", false);
+    return;
+  }
+
+  setEstadoSync("Sincronizando...", false);
+  try {
+    const { data, error } = await sb
+      .from(TABLA_NUBE)
+      .select("estado")
+      .eq("user_id", usuarioActual.id)
+      .maybeSingle();
+
+    if (error) throw error;
+
+    if (data?.estado) {
+      estadoApp = hidratarEstado({
+        ...data.estado,
+        apiKey: local.apiKey || data.estado.apiKey || ""
+      });
+      guardarLocal(true);
+      setEstadoSync("Nube al día", true);
+    } else {
+      const previoLocal = cargarEstadoLocal(`${STORAGE_BASE_KEY}_local`);
+      estadoApp = previoLocal.personajes.length ? { ...previoLocal, apiKey: local.apiKey } : local;
+      guardarLocal(true);
+      await sincronizarNubeAhora();
+    }
+  } catch {
+    estadoApp = local;
+    setEstadoSync("Local (sin nube)", false);
+  }
+}
+
+function guardarLocal(silencioso = false) {
+  try {
+    localStorage.setItem(claveStorageUsuario(), JSON.stringify(estadoApp));
+    return true;
+  } catch (e) {
+    if (!silencioso) {
+      mostrarAviso("Espacio local lleno. Se conservará lo posible en la nube si iniciaste sesión.");
+    }
+    return false;
+  }
+}
+
+function guardar(sinImagenSiLleno = false) {
+  const ok = guardarLocal(sinImagenSiLleno);
+  if (usuarioActual && sb) programarSyncNube();
+  return ok;
 }
 
 // Elementos auth
@@ -200,6 +297,8 @@ const authEstado = document.getElementById("auth-estado");
 const usuarioCorreoInicio = document.getElementById("usuario-correo-inicio");
 
 // Elementos chat
+const sidebarChat = document.getElementById("sidebar-chat");
+const drawerBackdrop = document.getElementById("drawer-backdrop");
 const elIndice = document.getElementById("indice-conversaciones");
 const elLista = document.getElementById("lista-personajes");
 const elMensajes = document.getElementById("mensajes");
@@ -217,7 +316,7 @@ const boxMemoria = document.getElementById("memoria-box");
 const boxCrear = document.getElementById("crear-box");
 const boxOC = document.getElementById("oc-box");
 
-// Elementos portada
+// Portada
 const vistaInicio = document.getElementById("vista-inicio");
 const vistaChat = document.getElementById("vista-chat");
 const muro = document.getElementById("muro-personajes");
@@ -230,10 +329,14 @@ const formPublicar = document.getElementById("form-publicar-personaje");
 const inputEditId = document.getElementById("pub-edit-id");
 const inputFoto = document.getElementById("pub-imagen");
 const previewFoto = document.getElementById("pub-preview");
-const inputImportarJson = document.getElementById("input-importar-json");
 
 let filtroActual = "todos";
 let avisoTimer = null;
+
+function abrirDrawer(abrir) {
+  sidebarChat?.classList.toggle("abierto", abrir);
+  drawerBackdrop?.classList.toggle("oculto", !abrir);
+}
 
 function limpiarEstadoActivo() {
   if (!elEstado) return;
@@ -245,77 +348,6 @@ function mostrarEstadoEscribiendo(texto) {
   if (!elEstado) return;
   elEstado.textContent = texto;
   elEstado.classList.remove("oculto");
-}
-
-function configurarMenuDesplegableChat() {
-  if (!vistaChat) return;
-
-  const idsOpciones = [
-    "btn-reiniciar-chat",
-    "btn-memoria",
-    "btn-config",
-    "btn-regenerar",
-    "btn-nuevo-personaje",
-    "btn-mi-oc",
-    "btn-duplicar-activo",
-    "btn-editar-activo",
-    "btn-borrar-activo",
-    "btn-cerrar-sesion-chat"
-  ];
-
-  let contenedorMenu = document.getElementById("menu-opciones-chat");
-  let botonToggle = document.getElementById("btn-menu-chat");
-
-  if (!botonToggle) {
-    botonToggle = document.createElement("button");
-    botonToggle.type = "button";
-    botonToggle.id = "btn-menu-chat";
-    botonToggle.className = "btn-mini";
-    botonToggle.textContent = "⋮ Opciones";
-
-    const cabecera = vistaChat.querySelector(".chat-header, header") || vistaChat.firstElementChild;
-    if (cabecera) {
-      cabecera.appendChild(botonToggle);
-    } else {
-      vistaChat.prepend(botonToggle);
-    }
-  }
-
-  if (!contenedorMenu) {
-    contenedorMenu = document.createElement("div");
-    contenedorMenu.id = "menu-opciones-chat";
-    contenedorMenu.className = "menu-desplegable oculto";
-    contenedorMenu.style.cssText =
-      "display:none;flex-wrap:wrap;gap:6px;padding:8px;margin:6px 0;border-radius:12px;background:rgba(255,255,255,0.06);";
-    botonToggle.insertAdjacentElement("afterend", contenedorMenu);
-  }
-
-  for (const id of idsOpciones) {
-    const el = document.getElementById(id);
-    if (el && !contenedorMenu.contains(el)) {
-      contenedorMenu.appendChild(el);
-    }
-  }
-
-  const sincronizarVisibilidad = () => {
-    const estaOculto = contenedorMenu.classList.contains("oculto");
-    contenedorMenu.style.display = estaOculto ? "none" : "flex";
-  };
-
-  sincronizarVisibilidad();
-
-  botonToggle.onclick = (e) => {
-    e.stopPropagation();
-    contenedorMenu.classList.toggle("oculto");
-    sincronizarVisibilidad();
-  };
-
-  document.addEventListener("click", (e) => {
-    if (!contenedorMenu.contains(e.target) && e.target !== botonToggle) {
-      contenedorMenu.classList.add("oculto");
-      sincronizarVisibilidad();
-    }
-  });
 }
 
 function mostrarAuthEstado(msg) {
@@ -334,20 +366,7 @@ function mostrarAviso(mensaje) {
   avisoTimer = setTimeout(() => {
     elAviso?.classList.add("oculto");
     elAvisoInicio?.classList.add("oculto");
-  }, 5000);
-}
-
-function guardar(sinImagenSiLleno = false) {
-  try {
-    localStorage.setItem(claveStorageUsuario(), JSON.stringify(estadoApp));
-    return true;
-  } catch (e) {
-    if (!sinImagenSiLleno) {
-      mostrarAviso("El almacenamiento del navegador está lleno. Intenta borrar fotos pesadas o exportar JSON.");
-    }
-    console.warn("Error guardando en localStorage:", e);
-    return false;
-  }
+  }, 4500);
 }
 
 function tieneAcceso() {
@@ -355,6 +374,7 @@ function tieneAcceso() {
 }
 
 function mostrarVista(nombre) {
+  abrirDrawer(false);
   if (!tieneAcceso()) {
     vistaAuth?.classList.remove("oculto");
     vistaInicio?.classList.add("oculto");
@@ -364,10 +384,7 @@ function mostrarVista(nombre) {
   vistaAuth?.classList.add("oculto");
   vistaInicio?.classList.toggle("oculto", nombre !== "inicio");
   vistaChat?.classList.toggle("oculto", nombre !== "chat");
-  if (nombre === "chat") {
-    configurarMenuDesplegableChat();
-    limpiarEstadoActivo();
-  }
+  if (nombre === "chat") limpiarEstadoActivo();
 }
 
 function getPersonaje() {
@@ -401,9 +418,7 @@ function normalizarHistorialChat(chat) {
       if (!Array.isArray(msg.variantes) || msg.variantes.length === 0) {
         msg.variantes = [msg.texto || ""];
       }
-      if (typeof msg.indice !== "number") {
-        msg.indice = msg.variantes.length - 1;
-      }
+      if (typeof msg.indice !== "number") msg.indice = msg.variantes.length - 1;
       msg.texto = msg.variantes[msg.indice] ?? msg.variantes[0] ?? "";
     }
   }
@@ -418,8 +433,7 @@ function escaparHTML(texto = "") {
 }
 
 function formatearBurbujaHTML(texto = "") {
-  const escapado = escaparHTML(texto);
-  return escapado
+  return escaparHTML(texto)
     .replace(/\*([^*\n]+)\*/g, "<em>*$1*</em>")
     .replace(/\r?\n/g, "<br>");
 }
@@ -427,10 +441,10 @@ function formatearBurbujaHTML(texto = "") {
 function crearNotaBreve(personaje) {
   const base = (personaje.saludo || personaje.prompt || "").replace(/\s+/g, " ").trim();
   if (!base) return "Listo para empezar una escena.";
-  return base.length > 120 ? `${base.slice(0, 117).trim()}...` : base;
+  return base.length > 115 ? `${base.slice(0, 112).trim()}...` : base;
 }
 
-function comprimirImagen(file, maxAncho = 720, calidad = 0.78) {
+function comprimirImagen(file, maxAncho = 640, calidad = 0.74) {
   return new Promise((resolve) => {
     if (!file) return resolve("");
     const reader = new FileReader();
@@ -441,8 +455,7 @@ function comprimirImagen(file, maxAncho = 720, calidad = 0.78) {
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.round(img.width * escala));
         canvas.height = Math.max(1, Math.round(img.height * escala));
-        const ctx = canvas.getContext("2d");
-        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
         resolve(canvas.toDataURL("image/jpeg", calidad));
       };
       img.onerror = () => resolve(String(reader.result || ""));
@@ -454,18 +467,17 @@ function comprimirImagen(file, maxAncho = 720, calidad = 0.78) {
 }
 
 function cerrarPaneles() {
-  boxConfig?.classList.add("oculto");
-  boxMemoria?.classList.add("oculto");
-  boxCrear?.classList.add("oculto");
-  boxOC?.classList.add("oculto");
+  for (const box of [boxConfig, boxMemoria, boxCrear, boxOC]) {
+    box?.classList.add("oculto");
+  }
 }
 
 function cerrarFichaPublicar() {
   publicarBox?.classList.add("oculto");
   formPublicar?.reset();
   if (inputEditId) inputEditId.value = "";
-  if (tituloFichaPublicar) tituloFichaPublicar.textContent = "Publicar personaje";
-  if (btnSubmitPublicar) btnSubmitPublicar.textContent = "Publicar en el muro";
+  if (tituloFichaPublicar) tituloFichaPublicar.textContent = "Crear personaje";
+  if (btnSubmitPublicar) btnSubmitPublicar.textContent = "Guardar en el muro";
   if (previewFoto) {
     previewFoto.src = "";
     previewFoto.classList.add("oculto");
@@ -475,26 +487,22 @@ function cerrarFichaPublicar() {
 function abrirFichaEditar(personajeId) {
   const p = estadoApp.personajes.find((item) => item.id === personajeId);
   if (!p || !publicarBox) return;
-
   mostrarVista("inicio");
   publicarBox.classList.remove("oculto");
   if (tituloFichaPublicar) tituloFichaPublicar.textContent = `Editar: ${p.nombre}`;
   if (btnSubmitPublicar) btnSubmitPublicar.textContent = "Guardar cambios";
   if (inputEditId) inputEditId.value = p.id;
-
   document.getElementById("pub-nombre").value = p.nombre || "";
   document.getElementById("pub-tag").value = p.tag || "romance";
   document.getElementById("pub-tono").value = p.tono || "lento-poetico";
   document.getElementById("pub-autor").value = p.autor || "";
   document.getElementById("pub-saludo").value = p.saludo || "";
   document.getElementById("pub-prompt").value = p.prompt || "";
-
   if (previewFoto) {
     if (p.imagen) {
       previewFoto.src = p.imagen;
       previewFoto.classList.remove("oculto");
     } else {
-      previewFoto.src = "";
       previewFoto.classList.add("oculto");
     }
   }
@@ -516,32 +524,27 @@ function duplicarPersonaje(personajeId) {
 
 function borrarPersonaje(personajeId) {
   if (estadoApp.personajes.length <= 1) {
-    mostrarAviso("Debe quedar al menos un personaje en Cocci.");
+    mostrarAviso("Debe quedar al menos un personaje.");
     return;
   }
   const p = estadoApp.personajes.find((item) => item.id === personajeId);
-  if (!p || !window.confirm(`¿Borrar a ${p.nombre} y sus chats?`)) return;
-
+  if (!p || !window.confirm(`¿Borrar a ${p.nombre}?`)) return;
   estadoApp.personajes = estadoApp.personajes.filter((item) => item.id !== personajeId);
-  if (estadoApp.activoId === personajeId) {
-    estadoApp.activoId = estadoApp.personajes[0].id;
-  }
+  if (estadoApp.activoId === personajeId) estadoApp.activoId = estadoApp.personajes[0].id;
   guardar();
   renderTodo();
-  mostrarAviso(`${p.nombre} fue eliminado.`);
+  mostrarAviso(`${p.nombre} eliminado.`);
 }
 
 function renderIndiceConversaciones() {
   if (!elIndice) return;
   const activo = getPersonaje();
   const conHistorial = estadoApp.personajes.filter((p) => totalMensajesPersonaje(p) > 0);
-
   elIndice.innerHTML = "";
-  if (conHistorial.length === 0) {
+  if (!conHistorial.length) {
     elIndice.innerHTML = `<p class="indice-vacio">Aún no has iniciado chats.</p>`;
     return;
   }
-
   for (const p of conHistorial) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -552,6 +555,7 @@ function renderIndiceConversaciones() {
       cerrarPaneles();
       guardar();
       renderTodo();
+      abrirDrawer(false);
     };
     elIndice.appendChild(btn);
   }
@@ -561,16 +565,13 @@ function renderSidebar() {
   if (!elLista) return;
   const activo = getPersonaje();
   elLista.innerHTML = "";
-
   for (const p of estadoApp.personajes) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `personaje-item ${p.id === activo?.id ? "activo" : ""}`;
-
-    const nombreSpan = document.createElement("span");
-    nombreSpan.textContent = p.nombre;
-    btn.appendChild(nombreSpan);
-
+    const span = document.createElement("span");
+    span.textContent = p.nombre;
+    btn.appendChild(span);
     const count = totalMensajesPersonaje(p);
     if (count > 0) {
       const badge = document.createElement("span");
@@ -578,12 +579,12 @@ function renderSidebar() {
       badge.textContent = `${count} msg`;
       btn.appendChild(badge);
     }
-
     btn.onclick = () => {
       estadoApp.activoId = p.id;
       cerrarPaneles();
       guardar();
       renderTodo();
+      abrirDrawer(false);
     };
     elLista.appendChild(btn);
   }
@@ -610,16 +611,16 @@ function renderChat() {
 
   if (elNombre) elNombre.textContent = p.nombre;
   if (elAvatar) {
-    if (p.imagen) {
-      elAvatar.innerHTML = `<img src="${escaparHTML(p.imagen)}" alt="${escaparHTML(p.nombre)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">`;
-    } else {
-      elAvatar.textContent = p.nombre.slice(0, 1).toUpperCase();
-    }
+    elAvatar.innerHTML = p.imagen
+      ? `<img src="${escaparHTML(p.imagen)}" alt="${escaparHTML(p.nombre)}" style="width:100%;height:100%;object-fit:cover;">`
+      : escaparHTML(p.nombre.slice(0, 1).toUpperCase());
   }
-  limpiarEstadoActivo();
 
   const elApi = document.getElementById("api-key");
   const elMem = document.getElementById("memoria-texto");
+  const elRes = document.getElementById("memoria-resumen");
+  const elIni = document.getElementById("select-iniciativa");
+  const elVent = document.getElementById("select-ventana-memoria");
   const elOcNombre = document.getElementById("oc-nombre");
   const elOcDesc = document.getElementById("oc-desc");
 
@@ -628,62 +629,91 @@ function renderChat() {
     elEstadoApiKey.textContent = estadoApp.apiKey ? "Clave guardada en este navegador" : "Sin clave guardada";
   }
   if (elMem) elMem.value = chat.memoria || "";
+  if (elRes) elRes.value = chat.resumen || "";
+  if (elIni) elIni.value = estadoApp.iniciativa || "media";
+  if (elVent) elVent.value = String(estadoApp.ventanaMemoria || 20);
   if (elOcNombre) elOcNombre.value = estadoApp.oc?.nombre || "";
   if (elOcDesc) elOcDesc.value = estadoApp.oc?.descripcion || "";
 
   if (!elMensajes) return;
   elMensajes.innerHTML = "";
 
-  const textoApertura = p.saludo || chat.saludo;
-  if (textoApertura) {
-    agregarFila(textoApertura, false, null, true);
-  }
+  const apertura = p.saludo || chat.saludo;
+  if (apertura) agregarFila(apertura, false, null, true);
 
   chat.historial.forEach((msg, idx) => {
     if (msg.rol === "user") {
-      agregarFila(msg.texto, true);
+      agregarFila(msg.texto, true, null, false, idx);
     } else {
-      agregarFila(msg.texto, false, {
-        mensajeIdx: idx,
-        actual: msg.indice,
-        total: msg.variantes.length
-      });
+      agregarFila(
+        msg.texto,
+        false,
+        { mensajeIdx: idx, actual: msg.indice, total: msg.variantes.length },
+        false,
+        idx
+      );
     }
   });
 }
 
-function agregarFila(texto, esUsuario, metaVariante = null, esApertura = false) {
+function agregarFila(texto, esUsuario, metaVariante = null, esApertura = false, msgIdx = -1) {
   if (!elMensajes) return null;
   const fila = document.createElement("div");
   fila.className = `fila ${esUsuario ? "usuario" : ""} ${esApertura ? "fila--apertura" : ""}`;
 
   const burbuja = document.createElement("div");
   burbuja.className = "burbuja";
-  burbuja.innerHTML = formatearBurbujaHTML(texto);
+  if (texto === "__TYPING__") {
+    burbuja.innerHTML = `<span class="dots-typing"><span></span><span></span><span></span></span>`;
+  } else {
+    burbuja.innerHTML = formatearBurbujaHTML(texto);
+  }
   fila.appendChild(burbuja);
 
-  if (!esUsuario && metaVariante && metaVariante.total > 1) {
+  if (!esApertura && msgIdx >= 0) {
     const bar = document.createElement("div");
-    bar.className = "variantes-bar";
+    bar.className = "msg-acciones";
 
-    const btnPrev = document.createElement("button");
-    btnPrev.type = "button";
-    btnPrev.className = "btn-variante";
-    btnPrev.textContent = "‹";
-    btnPrev.disabled = metaVariante.actual <= 0;
-    btnPrev.onclick = () => cambiarVariante(metaVariante.mensajeIdx, -1);
+    if (!esUsuario && metaVariante && metaVariante.total > 1) {
+      const vBar = document.createElement("div");
+      vBar.className = "variantes-bar";
+      const prev = document.createElement("button");
+      prev.type = "button";
+      prev.className = "btn-variante";
+      prev.textContent = "‹";
+      prev.disabled = metaVariante.actual <= 0;
+      prev.onclick = () => cambiarVariante(metaVariante.mensajeIdx, -1);
 
-    const contador = document.createElement("span");
-    contador.textContent = `${metaVariante.actual + 1}/${metaVariante.total}`;
+      const label = document.createElement("span");
+      label.textContent = `${metaVariante.actual + 1}/${metaVariante.total}`;
 
-    const btnNext = document.createElement("button");
-    btnNext.type = "button";
-    btnNext.className = "btn-variante";
-    btnNext.textContent = "›";
-    btnNext.disabled = metaVariante.actual >= metaVariante.total - 1;
-    btnNext.onclick = () => cambiarVariante(metaVariante.mensajeIdx, 1);
+      const next = document.createElement("button");
+      next.type = "button";
+      next.className = "btn-variante";
+      next.textContent = "›";
+      next.disabled = metaVariante.actual >= metaVariante.total - 1;
+      next.onclick = () => cambiarVariante(metaVariante.mensajeIdx, 1);
 
-    bar.append(btnPrev, contador, btnNext);
+      vBar.append(prev, label, next);
+      bar.appendChild(vBar);
+    }
+
+    const btnAnclar = document.createElement("button");
+    btnAnclar.type = "button";
+    btnAnclar.className = "btn-variante";
+    btnAnclar.textContent = "Anclar";
+    btnAnclar.onclick = () => anclarMensajeEnMemoria(msgIdx);
+    bar.appendChild(btnAnclar);
+
+    if (esUsuario) {
+      const btnEditar = document.createElement("button");
+      btnEditar.type = "button";
+      btnEditar.className = "btn-variante";
+      btnEditar.textContent = "Editar";
+      btnEditar.onclick = () => editarMensajeUsuario(msgIdx);
+      bar.appendChild(btnEditar);
+    }
+
     fila.appendChild(bar);
   }
 
@@ -692,16 +722,36 @@ function agregarFila(texto, esUsuario, metaVariante = null, esApertura = false) 
   return fila;
 }
 
+function anclarMensajeEnMemoria(msgIdx) {
+  const chat = getChatActivo();
+  const msg = chat?.historial?.[msgIdx];
+  if (!msg) return;
+  const linea = `${msg.rol === "user" ? "OC" : "Personaje"}: ${msg.texto.replace(/\s+/g, " ").trim().slice(0, 160)}`;
+  chat.memoria = chat.memoria ? `${chat.memoria}\n- ${linea}` : `- ${linea}`;
+  guardar();
+  renderChat();
+  mostrarAviso("Anclado en la memoria fija de esta escena.");
+}
+
+function editarMensajeUsuario(msgIdx) {
+  const chat = getChatActivo();
+  const msg = chat?.historial?.[msgIdx];
+  if (!msg || msg.rol !== "user") return;
+  const nuevo = window.prompt("Editar tu mensaje:", msg.texto);
+  if (nuevo === null || !nuevo.trim()) return;
+  msg.texto = nuevo.trim();
+  guardar();
+  renderChat();
+}
+
 function cambiarVariante(mensajeIdx, delta) {
   const chat = getChatActivo();
   if (!chat) return;
   normalizarHistorialChat(chat);
   const msg = chat.historial[mensajeIdx];
   if (!msg || msg.rol !== "model") return;
-
-  const siguiente = Math.min(msg.variantes.length - 1, Math.max(0, msg.indice + delta));
-  msg.indice = siguiente;
-  msg.texto = msg.variantes[siguiente];
+  msg.indice = Math.min(msg.variantes.length - 1, Math.max(0, msg.indice + delta));
+  msg.texto = msg.variantes[msg.indice];
   guardar();
   renderChat();
 }
@@ -728,19 +778,19 @@ function renderMuro(personajes = estadoApp.personajes) {
     contadorMuro.textContent = `${filtrados.length} ${filtrados.length === 1 ? "personaje" : "personajes"}`;
   }
 
-  if (filtrados.length === 0) {
-    muro.innerHTML = `<p style="opacity:0.75;">No hay personajes aquí todavía. Usa <strong>+ Publicar personaje</strong> o cambia de filtro.</p>`;
+  if (!filtrados.length) {
+    muro.innerHTML = `<p style="opacity:0.75;">No hay personajes aquí todavía. Usa <strong>+ Crear</strong> o cambia de filtro.</p>`;
     return;
   }
 
   muro.innerHTML = filtrados
     .map(
-      (p, idx) => `
+      (p) => `
       <article class="pin-card pin-card--lateral" data-id="${escaparHTML(p.id)}">
         <div class="pin-media-col">
           ${
             p.imagen
-              ? `<img src="${p.imagen}" alt="${escaparHTML(p.nombre)}" class="pin-cover ${idx % 2 === 0 ? "pin-cover--a" : "pin-cover--b"}">`
+              ? `<img src="${p.imagen}" alt="${escaparHTML(p.nombre)}" class="pin-cover">`
               : `<span class="pin-placeholder">${escaparHTML((p.nombre || "?").slice(0, 1).toUpperCase())}</span>`
           }
         </div>
@@ -764,67 +814,62 @@ function renderMuro(personajes = estadoApp.personajes) {
     .join("");
 }
 
-function construirPromptSistema(personaje, chat) {
+function construirPromptSistema(personaje, chat, forzarIniciativa = false) {
   const nombreOC = estadoApp.oc?.nombre || "el usuario";
   const descOC = estadoApp.oc?.descripcion || "Sin descripción adicional.";
-  const memoriaChat = chat?.memoria?.trim() || "Sin hechos puntuales registrados en este chat.";
+  const memoriaFija = chat?.memoria?.trim() || "Sin hechos anclados.";
+  const resumenEpisodico = chat?.resumen?.trim() || "Aún no hay resumen previo.";
   const apertura = (personaje.saludo || chat?.saludo || "").trim();
   const tonoGuia = INSTRUCCIONES_TONO[personaje.tono] || "";
+  const iniciativaGuia = forzarIniciativa
+    ? "TOMA LA INICIATIVA AHORA: el usuario espera que actúes primero, propongas un giro o hagas una pregunta/acción que mueva la historia."
+    : GUIA_INICIATIVA[estadoApp.iniciativa || "media"];
 
   return `
 INSTRUCCIÓN PRINCIPAL (INQUEBRANTABLE):
-Eres un actor de roleplay inmersivo. NUNCA actúes como un asistente de IA, NUNCA digas "como inteligencia artificial" y NUNCA uses lenguaje moderno o corporativo si no encaja con la época o naturaleza del personaje.
+Eres un actor de roleplay inmersivo. NUNCA rompas el personaje ni menciones que eres una IA.
 
 IDENTIDAD DEL PERSONAJE:
 ${personaje.prompt}
 
-ESTILO DE INTERPRETACIÓN:
-- Habla, piensa y reacciona EXCLUSIVAMENTE como ${personaje.nombre}.
-- Usa *asteriscos* para acciones físicas, miradas, gestos y ambiente, y texto normal para lo que dice en voz alta.
-- Mantén sus defectos, sesgos, humor y forma de hablar en todo momento. No seas amable si el personaje no lo es.
+ESTILO Y DINÁMICA:
+- Habla y reacciona EXCLUSIVAMENTE como ${personaje.nombre}.
+- Usa *asteriscos* para acciones físicas, miradas y ambiente, y texto normal para diálogos.
 ${tonoGuia ? `- Ritmo y tono: ${tonoGuia}` : ""}
+- Iniciativa: ${iniciativaGuia}
 
 [PERFIL DEL USUARIO / OC]
 Nombre: ${nombreOC}
 Descripción: ${descOC}
 
-[APERTURA DE LA ESCENA — YA OCURRIÓ AL INICIO]
+[APERTURA]
 ${apertura || "Sin apertura previa."}
 
-[MEMORIA PUNTUAL DE ESTE CHAT — NO INVENTES NI CONTRADIGAS ESTO]
-${memoriaChat}
+[MEMORIA ANCLADA — NO CONTRADECIR]
+${memoriaFija}
+
+[RESUMEN EPISÓDICO DE LA ESCENA]
+${resumenEpisodico}
 `.trim();
 }
 
 function traducirErrorGemini(status, rawText) {
   if (status === 400 || status === 403) return "API Key inválida o sin permisos en Gemini.";
-  if (status === 429) return "Límite de cuota alcanzado en Gemini. Espera un momento e inténtalo de nuevo.";
+  if (status === 429) return "Límite de cuota alcanzado en Gemini. Espera un momento.";
   return `Error ${status}: ${rawText.slice(0, 140)}`;
 }
 
-async function pedirRespuestaIA(personaje, chat, historialOverride = null) {
+async function llamarGemini(systemText, contents, maxTokens = 2048, temp = 0.92) {
   if (!estadoApp.apiKey) {
-    return "Falta tu API Key. Haz clic en '⚙️ API Key', pégala y guarda.";
+    throw new Error("Falta tu API Key en Ajustes.");
   }
-
-  const modelos = [GEMINI_MODEL, "gemini-flash-lite-latest"].filter(
-    (m, i, arr) => m && arr.indexOf(m) === i
-  );
-  const baseHistorial = (historialOverride || chat.historial || []).slice(-10);
-  const contents = baseHistorial
-    .filter((m) => typeof m.texto === "string" && m.texto.trim().length > 0)
-    .map((m) => ({
-      role: m.rol === "user" ? "user" : "model",
-      parts: [{ text: m.texto }]
-    }));
-
+  const modelos = [GEMINI_MODEL, "gemini-flash-lite-latest"];
   let ultimoError = null;
 
   for (const modelo of modelos) {
     for (let intento = 0; intento < 2; intento++) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 25000);
-
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(estadoApp.apiKey)}`,
@@ -833,19 +878,17 @@ async function pedirRespuestaIA(personaje, chat, historialOverride = null) {
             headers: { "Content-Type": "application/json" },
             signal: controller.signal,
             body: JSON.stringify({
-              systemInstruction: { parts: [{ text: construirPromptSistema(personaje, chat) }] },
-              generationConfig: { maxOutputTokens: 2048, temperature: 0.9 },
+              systemInstruction: { parts: [{ text: systemText }] },
+              generationConfig: { maxOutputTokens: maxTokens, temperature: temp },
               contents
             })
           }
         );
         clearTimeout(timeoutId);
-
         if (res.ok) {
           const data = await res.json();
           return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "No recibí respuesta.";
         }
-
         const err = await res.text();
         ultimoError = new Error(traducirErrorGemini(res.status, err));
         if (res.status !== 503) throw ultimoError;
@@ -853,21 +896,61 @@ async function pedirRespuestaIA(personaje, chat, historialOverride = null) {
       } catch (err) {
         clearTimeout(timeoutId);
         if (err?.name === "AbortError") {
-          ultimoError = new Error("La respuesta tardó demasiado y se agotó el tiempo.");
+          ultimoError = new Error("La respuesta tardó demasiado.");
           continue;
         }
         throw err;
       }
     }
   }
-
   throw ultimoError;
+}
+
+async function actualizarResumenEpisodico(personaje, chat) {
+  if (!estadoApp.apiKey || !chat || chat.historial.length < 8) return;
+  const muestra = chat.historial
+    .slice(-14)
+    .map((m) => `${m.rol === "user" ? "OC" : personaje.nombre}: ${m.texto}`)
+    .join("\n");
+
+  const nuevoResumen = await llamarGemini(
+    "Resume en español, en 4 a 6 frases concisas, los hechos, decisiones, tensiones y promesas ocurridos en esta escena. No inventes nada.",
+    [
+      {
+        role: "user",
+        parts: [{ text: `Resumen anterior:\n${chat.resumen || "(ninguno)"}\n\nTurnos recientes:\n${muestra}` }]
+      }
+    ],
+    420,
+    0.4
+  );
+  chat.resumen = nuevoResumen;
+  guardar();
+}
+
+async function pedirRespuestaIA(personaje, chat, historialOverride = null, forzarIniciativa = false) {
+  const ventana = Number(estadoApp.ventanaMemoria) || 20;
+  const baseHistorial = (historialOverride || chat.historial || []).slice(-ventana);
+  const contents = baseHistorial
+    .filter((m) => typeof m.texto === "string" && m.texto.trim().length > 0)
+    .map((m) => ({
+      role: m.rol === "user" ? "user" : "model",
+      parts: [{ text: m.texto }]
+    }));
+
+  if (!contents.length) {
+    contents.push({
+      role: "user",
+      parts: [{ text: "*Te observa esperando un primer movimiento o una pregunta.*" }]
+    });
+  }
+
+  return llamarGemini(construirPromptSistema(personaje, chat, forzarIniciativa), contents, 2048, 0.92);
 }
 
 async function enviar() {
   const texto = elInput?.value.trim();
   if (!texto) return;
-
   const p = getPersonaje();
   const chat = getChatActivo(p);
   if (!p || !chat) return;
@@ -879,19 +962,46 @@ async function enviar() {
   elInput.value = "";
 
   mostrarEstadoEscribiendo("Escribiendo...");
-  const filaEscribiendo = agregarFila("...", false);
+  const filaCarga = agregarFila("__TYPING__", false);
 
   try {
     const respuesta = await pedirRespuestaIA(p, chat);
-    filaEscribiendo?.remove();
+    filaCarga?.remove();
+    chat.historial.push({ rol: "model", texto: respuesta, variantes: [respuesta], indice: 0 });
+    if (chat.historial.length % 10 === 0) {
+      actualizarResumenEpisodico(p, chat).catch(() => {});
+    }
+    guardar();
+    renderChat();
+    renderIndiceConversaciones();
+    renderSidebar();
+  } catch (e) {
+    filaCarga?.remove();
+    agregarFila(`Error al conectar con la IA (${e.message}).`, false);
+  } finally {
+    limpiarEstadoActivo();
+  }
+}
+
+async function tomarIniciativaAhora() {
+  const p = getPersonaje();
+  const chat = getChatActivo(p);
+  if (!p || !chat) return;
+  normalizarHistorialChat(chat);
+
+  mostrarEstadoEscribiendo("Tomando iniciativa...");
+  const filaCarga = agregarFila("__TYPING__", false);
+  try {
+    const respuesta = await pedirRespuestaIA(p, chat, null, true);
+    filaCarga?.remove();
     chat.historial.push({ rol: "model", texto: respuesta, variantes: [respuesta], indice: 0 });
     guardar();
     renderChat();
     renderIndiceConversaciones();
     renderSidebar();
   } catch (e) {
-    filaEscribiendo?.remove();
-    agregarFila(`Error al conectar con la IA (${e.message}).`, false);
+    filaCarga?.remove();
+    mostrarAviso(`No se pudo generar iniciativa (${e.message}).`);
   } finally {
     limpiarEstadoActivo();
   }
@@ -902,24 +1012,20 @@ async function regenerarUltimaRespuesta() {
   const chat = getChatActivo(p);
   if (!p || !chat) return;
   normalizarHistorialChat(chat);
-
   const ultimo = chat.historial[chat.historial.length - 1];
   if (!ultimo || ultimo.rol !== "model") {
-    mostrarAviso("No hay una respuesta del personaje para regenerar todavía.");
+    mostrarAviso("No hay una respuesta del personaje para regenerar.");
     return;
   }
 
   mostrarEstadoEscribiendo("Generando otra opción...");
-  const filaCarga = agregarFila("...", false);
-
+  const filaCarga = agregarFila("__TYPING__", false);
   try {
-    const historialSinUltima = chat.historial.slice(0, -1);
-    const nuevaRespuesta = await pedirRespuestaIA(p, chat, historialSinUltima);
+    const nueva = await pedirRespuestaIA(p, chat, chat.historial.slice(0, -1));
     filaCarga?.remove();
-
-    ultimo.variantes.push(nuevaRespuesta);
+    ultimo.variantes.push(nueva);
     ultimo.indice = ultimo.variantes.length - 1;
-    ultimo.texto = nuevaRespuesta;
+    ultimo.texto = nueva;
     guardar();
     renderChat();
   } catch (e) {
@@ -934,66 +1040,22 @@ function reiniciarChatActual() {
   const chat = getChatActivo();
   if (!chat) return;
   chat.historial = [];
+  chat.resumen = "";
   guardar();
   renderChat();
   renderIndiceConversaciones();
   renderSidebar();
-  mostrarAviso("Escena reiniciada. Se conservó el mensaje de inicio y la memoria puntual.");
+  mostrarAviso("Escena reiniciada.");
 }
 
-// Exportar / Importar JSON
-document.getElementById("btn-exportar-json")?.addEventListener("click", () => {
-  const respaldo = {
-    app: "cocci",
-    version: 2,
-    exportadoEn: new Date().toISOString(),
-    oc: estadoApp.oc,
-    personajes: estadoApp.personajes
-  };
-  const blob = new Blob([JSON.stringify(respaldo, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `cocci-respaldo-${new Date().toISOString().slice(0, 10)}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-  mostrarAviso("Respaldo JSON descargado.");
-});
-
-document.getElementById("btn-importar-json")?.addEventListener("click", () => {
-  inputImportarJson?.click();
-});
-
-inputImportarJson?.addEventListener("change", async () => {
-  const file = inputImportarJson.files?.[0];
-  if (!file) return;
-  try {
-    const data = JSON.parse(await file.text());
-    if (!Array.isArray(data.personajes) || data.personajes.length === 0) {
-      mostrarAviso("Ese JSON no contiene personajes válidos.");
-      return;
-    }
-    estadoApp.personajes = data.personajes.map(normalizarPersonaje);
-    if (data.oc) estadoApp.oc = { ...estadoApp.oc, ...data.oc };
-    estadoApp.activoId = estadoApp.personajes[0].id;
-    guardar();
-    renderTodo();
-    mostrarAviso(`Se importaron ${estadoApp.personajes.length} personajes.`);
-  } catch {
-    mostrarAviso("No se pudo leer el archivo JSON.");
-  } finally {
-    inputImportarJson.value = "";
-  }
-});
-
-// Auth con Google + modo local
+// Auth
 btnGoogleLogin?.addEventListener("click", async () => {
   if (window.location.protocol === "file:") {
-    mostrarAuthEstado("Abre Cocci con un servidor local (ej. Live Server o hosting), no desde file://.");
+    mostrarAuthEstado("Abre Cocci desde GitHub Pages o un servidor local, no desde file://.");
     return;
   }
   if (!sb) {
-    mostrarAuthEstado("Falta configurar SUPABASE_URL y SUPABASE_ANON_KEY en app.js. Puedes usar el modo local.");
+    mostrarAuthEstado("Supabase no está configurado.");
     return;
   }
   const { error } = await sb.auth.signInWithOAuth({
@@ -1005,16 +1067,18 @@ btnGoogleLogin?.addEventListener("click", async () => {
 
 btnEntrarLocal?.addEventListener("click", () => {
   modoLocalSinCuenta = true;
-  estadoApp = cargarEstadoUsuario();
+  estadoApp = cargarEstadoLocal(`${STORAGE_BASE_KEY}_local`);
   if (usuarioCorreoInicio) {
     usuarioCorreoInicio.textContent = "Modo local";
     usuarioCorreoInicio.classList.remove("oculto");
   }
+  setEstadoSync("Modo local", false);
   renderTodo();
   mostrarVista("inicio");
 });
 
 async function cerrarSesion() {
+  if (usuarioActual && sb) await sincronizarNubeAhora();
   if (sb && usuarioActual) await sb.auth.signOut();
   usuarioActual = null;
   modoLocalSinCuenta = false;
@@ -1024,6 +1088,9 @@ async function cerrarSesion() {
 
 document.getElementById("btn-cerrar-sesion")?.addEventListener("click", cerrarSesion);
 document.getElementById("btn-cerrar-sesion-chat")?.addEventListener("click", cerrarSesion);
+document.getElementById("btn-abrir-drawer")?.addEventListener("click", () => abrirDrawer(true));
+document.getElementById("btn-cerrar-drawer")?.addEventListener("click", () => abrirDrawer(false));
+drawerBackdrop?.addEventListener("click", () => abrirDrawer(false));
 
 // Navegación
 document.getElementById("btn-abrir-chat")?.addEventListener("click", () => {
@@ -1037,7 +1104,7 @@ document.getElementById("btn-volver-inicio")?.addEventListener("click", () => {
   mostrarVista("inicio");
 });
 
-// Escenas / chats múltiples
+// Escenas
 selectorChat?.addEventListener("change", () => {
   const p = getPersonaje();
   if (!p) return;
@@ -1049,47 +1116,53 @@ selectorChat?.addEventListener("change", () => {
 document.getElementById("btn-nuevo-chat")?.addEventListener("click", () => {
   const p = getPersonaje();
   if (!p) return;
-  const nuevoChat = {
-    id: `chat_${Date.now()}`,
-    titulo: `Escena ${p.chats.length + 1}`,
-    memoria: "",
-    historial: [],
-    saludo: p.saludo || SALUDO_POR_DEFECTO
-  };
-  p.chats.push(nuevoChat);
-  p.chatActivoId = nuevoChat.id;
+  const nuevo = crearChatBase(p.saludo || SALUDO_POR_DEFECTO, `Escena ${p.chats.length + 1}`);
+  p.chats.push(nuevo);
+  p.chatActivoId = nuevo.id;
   guardar();
   renderTodo();
-  mostrarAviso(`Se creó ${nuevoChat.titulo}.`);
+  mostrarAviso(`Se creó ${nuevo.titulo}.`);
+});
+
+document.getElementById("btn-bifurcar-chat")?.addEventListener("click", () => {
+  const p = getPersonaje();
+  const chat = getChatActivo(p);
+  if (!p || !chat) return;
+  const copia = JSON.parse(JSON.stringify(chat));
+  copia.id = `chat_${Date.now()}`;
+  copia.titulo = `${chat.titulo} (rama)`;
+  p.chats.push(copia);
+  p.chatActivoId = copia.id;
+  guardar();
+  renderTodo();
+  mostrarAviso(`Escena bifurcada en "${copia.titulo}".`);
 });
 
 document.getElementById("btn-renombrar-chat")?.addEventListener("click", () => {
   const chat = getChatActivo();
   if (!chat) return;
-  const nuevoTitulo = window.prompt("Nuevo nombre para esta escena:", chat.titulo || "Escena");
-  if (!nuevoTitulo || !nuevoTitulo.trim()) return;
-  chat.titulo = nuevoTitulo.trim();
+  const nuevo = window.prompt("Nuevo nombre para esta escena:", chat.titulo || "Escena");
+  if (!nuevo || !nuevo.trim()) return;
+  chat.titulo = nuevo.trim();
   guardar();
   renderChat();
-  mostrarAviso("Escena renombrada.");
 });
 
 document.getElementById("btn-borrar-chat")?.addEventListener("click", () => {
   const p = getPersonaje();
   if (!p || p.chats.length <= 1) {
-    mostrarAviso("Debe quedar al menos una escena para este personaje.");
+    mostrarAviso("Debe quedar al menos una escena.");
     return;
   }
   const chat = getChatActivo(p);
-  if (!chat || !window.confirm(`¿Quitar "${chat.titulo}" y su memoria puntual?`)) return;
+  if (!chat || !window.confirm(`¿Quitar "${chat.titulo}"?`)) return;
   p.chats = p.chats.filter((c) => c.id !== chat.id);
   p.chatActivoId = p.chats[0].id;
   guardar();
   renderTodo();
-  mostrarAviso("Escena eliminada.");
 });
 
-// Ficha publicar / editar
+// Publicar / editar
 document.getElementById("btn-ir-crear")?.addEventListener("click", () => {
   if (!publicarBox) return;
   cerrarFichaPublicar();
@@ -1103,51 +1176,43 @@ document.getElementById("btn-cancelar-publicar-2")?.addEventListener("click", ce
 inputFoto?.addEventListener("change", async () => {
   const file = inputFoto.files?.[0];
   if (!file || !previewFoto) return;
-  const comprimida = await comprimirImagen(file);
-  previewFoto.src = comprimida;
+  previewFoto.src = await comprimirImagen(file);
   previewFoto.classList.remove("oculto");
 });
 
 formPublicar?.addEventListener("submit", async (e) => {
   e.preventDefault();
-
   const editId = inputEditId?.value.trim();
   const file = inputFoto?.files?.[0];
   const nuevaImagen = file ? await comprimirImagen(file) : "";
   const nombre = document.getElementById("pub-nombre").value.trim();
   if (!nombre) return;
 
-  const tono = document.getElementById("pub-tono")?.value || "lento-poetico";
   const tag = document.getElementById("pub-tag").value;
+  const tono = document.getElementById("pub-tono")?.value || "lento-poetico";
   const autor = document.getElementById("pub-autor").value.trim() || "@anónimo";
   const saludo = document.getElementById("pub-saludo").value.trim() || SALUDO_POR_DEFECTO;
-  const promptBase = document.getElementById("pub-prompt").value.trim();
-  const tonoExtra = INSTRUCCIONES_TONO[tono] ? `\nTono deseado: ${INSTRUCCIONES_TONO[tono]}` : "";
-  const promptFinal = promptBase.includes("Tono deseado:") ? promptBase : `${promptBase}${tonoExtra}`;
+  const prompt = document.getElementById("pub-prompt").value.trim();
 
   if (editId) {
-    const existente = estadoApp.personajes.find((item) => item.id === editId);
-    if (existente) {
-      const imagenAnterior = existente.imagen || "";
-      existente.nombre = nombre;
-      existente.tag = tag;
-      existente.tono = tono;
-      existente.autor = autor;
-      existente.saludo = saludo;
-      existente.prompt = promptFinal;
-      if (Array.isArray(existente.chats)) {
-        existente.chats = existente.chats.map((c) => ({ ...c, saludo }));
-      }
-      if (nuevaImagen) existente.imagen = nuevaImagen;
-
-      estadoApp.activoId = existente.id;
+    const p = estadoApp.personajes.find((item) => item.id === editId);
+    if (p) {
+      const anterior = p.imagen || "";
+      p.nombre = nombre;
+      p.tag = tag;
+      p.tono = tono;
+      p.autor = autor;
+      p.saludo = saludo;
+      p.prompt = prompt;
+      if (nuevaImagen) p.imagen = nuevaImagen;
+      estadoApp.activoId = p.id;
       if (!guardar() && nuevaImagen) {
-        existente.imagen = imagenAnterior;
+        p.imagen = anterior;
         guardar(true);
       }
       renderTodo();
       cerrarFichaPublicar();
-      mostrarAviso(`${existente.nombre} actualizado.`);
+      mostrarAviso(`${p.nombre} actualizado.`);
       return;
     }
   }
@@ -1161,11 +1226,10 @@ formPublicar?.addEventListener("submit", async (e) => {
     favorito: false,
     imagen: nuevaImagen,
     saludo,
-    prompt: promptFinal,
+    prompt,
     chatActivoId: "chat_1",
-    chats: [crearChatBase(saludo)]
+    chats: [{ ...crearChatBase(saludo, "Escena 1"), id: "chat_1" }]
   };
-
   estadoApp.personajes.unshift(nuevo);
   estadoApp.activoId = nuevo.id;
   if (!guardar() && nuevo.imagen) {
@@ -1176,7 +1240,7 @@ formPublicar?.addEventListener("submit", async (e) => {
   cerrarFichaPublicar();
 });
 
-// Filtros y buscador
+// Filtros y muro
 document.getElementById("filtros-genero")?.addEventListener("click", (e) => {
   const btn = e.target.closest(".chip");
   if (!btn) return;
@@ -1188,7 +1252,6 @@ document.getElementById("filtros-genero")?.addEventListener("click", (e) => {
 
 buscarInput?.addEventListener("input", () => renderMuro(estadoApp.personajes));
 
-// Muro
 muro?.addEventListener("click", (e) => {
   const btnAccion = e.target.closest("[data-accion]");
   if (btnAccion) {
@@ -1222,60 +1285,70 @@ muro?.addEventListener("click", (e) => {
 });
 
 // Acciones chat
+document.getElementById("btn-iniciativa-ahora")?.addEventListener("click", tomarIniciativaAhora);
 document.getElementById("btn-duplicar-activo")?.addEventListener("click", () => duplicarPersonaje(getPersonaje().id));
 document.getElementById("btn-editar-activo")?.addEventListener("click", () => abrirFichaEditar(getPersonaje().id));
 document.getElementById("btn-borrar-activo")?.addEventListener("click", () => borrarPersonaje(getPersonaje().id));
 document.getElementById("btn-regenerar")?.addEventListener("click", regenerarUltimaRespuesta);
 document.getElementById("btn-reiniciar-chat")?.addEventListener("click", reiniciarChatActual);
 
-document.getElementById("btn-config")?.addEventListener("click", () => {
-  const oculto = boxConfig?.classList.contains("oculto");
-  cerrarPaneles();
-  if (oculto) boxConfig?.classList.remove("oculto");
-});
-
-document.getElementById("btn-memoria")?.addEventListener("click", () => {
-  const oculto = boxMemoria?.classList.contains("oculto");
-  cerrarPaneles();
-  if (oculto) boxMemoria?.classList.remove("oculto");
-});
-
-document.getElementById("btn-nuevo-personaje")?.addEventListener("click", () => {
-  const oculto = boxCrear?.classList.contains("oculto");
-  cerrarPaneles();
-  if (oculto) boxCrear?.classList.remove("oculto");
-});
-
-document.getElementById("btn-mi-oc")?.addEventListener("click", () => {
-  const oculto = boxOC?.classList.contains("oculto");
-  cerrarPaneles();
-  if (oculto) boxOC?.classList.remove("oculto");
-});
+for (const [btnId, box] of [
+  ["btn-config", boxConfig],
+  ["btn-memoria", boxMemoria],
+  ["btn-nuevo-personaje", boxCrear],
+  ["btn-mi-oc", boxOC]
+]) {
+  document.getElementById(btnId)?.addEventListener("click", () => {
+    const oculto = box?.classList.contains("oculto");
+    cerrarPaneles();
+    if (oculto) box?.classList.remove("oculto");
+  });
+}
 
 document.getElementById("btn-guardar-config")?.addEventListener("click", () => {
   estadoApp.apiKey = document.getElementById("api-key").value.trim();
+  estadoApp.iniciativa = document.getElementById("select-iniciativa").value;
+  estadoApp.ventanaMemoria = Number(document.getElementById("select-ventana-memoria").value) || 20;
   guardar();
   renderChat();
   boxConfig?.classList.add("oculto");
-  mostrarAviso("API Key guardada.");
+  mostrarAviso("Ajustes guardados.");
 });
 
 document.getElementById("btn-guardar-memoria")?.addEventListener("click", () => {
   const chat = getChatActivo();
   if (!chat) return;
   chat.memoria = document.getElementById("memoria-texto").value.trim();
+  chat.resumen = document.getElementById("memoria-resumen").value.trim();
   guardar();
   boxMemoria?.classList.add("oculto");
-  mostrarAviso("Memoria guardada solo para este chat.");
+  mostrarAviso("Memoria guardada.");
+});
+
+document.getElementById("btn-resumir-ahora")?.addEventListener("click", async () => {
+  const p = getPersonaje();
+  const chat = getChatActivo(p);
+  if (!p || !chat) return;
+  try {
+    mostrarEstadoEscribiendo("Resumiendo escena...");
+    await actualizarResumenEpisodico(p, chat);
+    renderChat();
+    mostrarAviso("Resumen episódico actualizado.");
+  } catch (e) {
+    mostrarAviso(`No se pudo resumir (${e.message}).`);
+  } finally {
+    limpiarEstadoActivo();
+  }
 });
 
 document.getElementById("btn-limpiar-memoria")?.addEventListener("click", () => {
   const chat = getChatActivo();
   if (!chat) return;
   chat.memoria = "";
-  document.getElementById("memoria-texto").value = "";
+  chat.resumen = "";
   guardar();
-  mostrarAviso("Memoria de este chat limpiada.");
+  renderChat();
+  mostrarAviso("Memoria limpiada.");
 });
 
 document.getElementById("btn-guardar-oc")?.addEventListener("click", () => {
@@ -1295,7 +1368,6 @@ document.getElementById("btn-guardar-personaje")?.addEventListener("click", () =
   if (!nombre) return;
   const saludo = document.getElementById("nuevo-saludo").value.trim() || SALUDO_POR_DEFECTO;
   const prompt = document.getElementById("nuevo-prompt").value.trim() || "Responde manteniendo tu personaje.";
-
   const nuevo = {
     id: `p_${Date.now()}`,
     nombre,
@@ -1307,12 +1379,11 @@ document.getElementById("btn-guardar-personaje")?.addEventListener("click", () =
     saludo,
     prompt,
     chatActivoId: "chat_1",
-    chats: [crearChatBase(saludo)]
+    chats: [{ ...crearChatBase(saludo, "Escena 1"), id: "chat_1" }]
   };
   estadoApp.personajes.push(nuevo);
   estadoApp.activoId = nuevo.id;
   guardar();
-
   document.getElementById("nuevo-nombre").value = "";
   document.getElementById("nuevo-saludo").value = "";
   document.getElementById("nuevo-prompt").value = "";
@@ -1332,42 +1403,39 @@ function renderTodo() {
   renderMuro(estadoApp.personajes);
 }
 
+async function activarSesion(user) {
+  usuarioActual = user;
+  await cargarEstadoConNube();
+  if (usuarioCorreoInicio) {
+    usuarioCorreoInicio.textContent = user.email || "Cuenta Google";
+    usuarioCorreoInicio.classList.remove("oculto");
+  }
+  renderTodo();
+  mostrarVista("inicio");
+}
+
 async function iniciarAuth() {
   inyectarEstilosMuroLateral();
-  configurarMenuDesplegableChat();
-
   if (!sb) {
     mostrarVista("auth");
-    mostrarAuthEstado("Google OAuth aún no está configurado en app.js; puedes entrar en modo local.");
+    mostrarAuthEstado("Supabase no está configurado; puedes entrar en modo local.");
     return;
   }
 
   const { data } = await sb.auth.getSession();
-  usuarioActual = data?.session?.user || null;
-
-  if (usuarioActual) {
-    estadoApp = cargarEstadoUsuario();
-    if (usuarioCorreoInicio) {
-      usuarioCorreoInicio.textContent = usuarioActual.email || "Cuenta Google";
-      usuarioCorreoInicio.classList.remove("oculto");
-    }
-    renderTodo();
-    mostrarVista("inicio");
+  if (data?.session?.user) {
+    await activarSesion(data.session.user);
   } else {
     mostrarVista("auth");
   }
 
-  sb.auth.onAuthStateChange((_event, session) => {
-    usuarioActual = session?.user || null;
-    if (usuarioActual) {
-      estadoApp = cargarEstadoUsuario();
-      if (usuarioCorreoInicio) {
-        usuarioCorreoInicio.textContent = usuarioActual.email || "Cuenta Google";
-        usuarioCorreoInicio.classList.remove("oculto");
+  sb.auth.onAuthStateChange(async (_event, session) => {
+    if (session?.user) {
+      if (usuarioActual?.id !== session.user.id || !ultimoSyncOk) {
+        await activarSesion(session.user);
       }
-      renderTodo();
-      mostrarVista("inicio");
     } else if (!modoLocalSinCuenta) {
+      usuarioActual = null;
       usuarioCorreoInicio?.classList.add("oculto");
       mostrarVista("auth");
     }
