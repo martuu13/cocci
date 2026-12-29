@@ -3,7 +3,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_W77uTWIqIxCx4vvCj7b9vQ_oH0WZeIA";
 const EDGE_CHAT_URL = `${SUPABASE_URL}/functions/v1/cocci-chat`;
 const STORAGE_BASE_KEY = "app_roleplay_v3";
 const TABLA_NUBE = "cocci_estados";
-const GEMINI_MODEL = "gemini-2.5-flash";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 const SALUDO_POR_DEFECTO =
   "*La tarde cae despacio sobre Antigua Asti y el aroma a papel viejo y lluvia tibia llena el salón.* Aquí empieza nuestra escena.";
