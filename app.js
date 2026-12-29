@@ -1443,3 +1443,48 @@ async function iniciarAuth() {
 }
 
 iniciarAuth();
+(function prepararMenuMovilCocci() {
+  const topbar = document.querySelector("#vista-chat .topbar");
+  const acciones = document.querySelector("#vista-chat .topbar-acciones");
+  if (!topbar || !acciones || document.getElementById("btn-toggle-acciones-movil")) return;
+
+  const btnToggle = document.createElement("button");
+  btnToggle.type = "button";
+  btnToggle.id = "btn-toggle-acciones-movil";
+  btnToggle.className = "btn-ghost solo-movil";
+  btnToggle.textContent = "⋮ Opciones";
+  topbar.appendChild(btnToggle);
+
+  const esMovil = () => window.matchMedia("(max-width: 820px)").matches;
+
+  const sincronizar = (abrir = null) => {
+    if (!esMovil()) {
+      acciones.classList.remove("oculto");
+      return;
+    }
+    if (abrir === true) acciones.classList.remove("oculto");
+    else if (abrir === false) acciones.classList.add("oculto");
+    else acciones.classList.toggle("oculto");
+  };
+
+  sincronizar(false);
+
+  btnToggle.addEventListener("click", (e) => {
+    e.stopPropagation();
+    sincronizar();
+  });
+
+  acciones.addEventListener("click", (e) => {
+    if (esMovil() && e.target.closest("button")) {
+      sincronizar(false);
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    if (esMovil() && !acciones.contains(e.target) && e.target !== btnToggle) {
+      sincronizar(false);
+    }
+  });
+
+  window.addEventListener("resize", () => sincronizar(false));
+})();
