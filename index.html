@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cocci</title>
+  <link rel="icon" type="image/png" href="logo.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- PANTALLA DE ACCESO -->
+  <section id="vista-auth" class="auth-wrap">
+    <div class="auth-card">
+      <img src="logo.png" alt="Cocci" class="brand-logo auth-logo">
+      <button type="button" id="btn-google-login" class="btn-primary auth-btn">
+        Iniciar sesión con Google
+      </button>
+      <button type="button" id="btn-entrar-local" class="btn-ghost auth-btn">
+        Entrar en modo local (sin cuenta)
+      </button>
+      <div id="auth-estado" class="auth-estado oculto"></div>
+    </div>
+  </section>
+
+  <!-- PORTADA ESTILO PINTEREST -->
+  <section id="vista-inicio" class="inicio-wrap oculto">
+    <header class="inicio-header">
+      <div class="inicio-brand">
+        <img src="logo.png" alt="Cocci" class="brand-logo header-logo">
+        <div>
+          <h1 class="inicio-titulo">Cocci</h1>
+          <p class="inicio-sub">Tablero de personajes creados</p>
+        </div>
+      </div>
+
+      <div class="inicio-centro">
+        <input type="search" id="buscar-personaje" class="inicio-buscar" placeholder="Buscar por nombre, @autor o estética...">
+      </div>
+
+      <div class="inicio-controles">
+        <span id="usuario-correo-inicio" class="usuario-pill oculto"></span>
+        <button type="button" id="btn-ir-crear" class="btn-primary">+ Publicar personaje</button>
+        <button type="button" id="btn-exportar-json" class="btn-ghost">Exportar JSON</button>
+        <button type="button" id="btn-importar-json" class="btn-ghost">Importar JSON</button>
+        <input type="file" id="input-importar-json" accept="application/json,.json" class="oculto">
+        <button type="button" id="btn-abrir-chat" class="btn-ghost">Ir al chat</button>
+        <button type="button" id="btn-cerrar-sesion" class="btn-ghost">Cerrar sesión</button>
+      </div>
+    </header>
+
+    <div id="filtros-genero" class="filtros-bar">
+      <button type="button" class="chip activo" data-tag="todos">Todos</button>
+      <button type="button" class="chip" data-tag="guardados">★ Guardados</button>
+      <button type="button" class="chip" data-tag="romance">Romance de época</button>
+      <button type="button" class="chip" data-tag="amor-prohibido">Amor prohibido</button>
+      <button type="button" class="chip" data-tag="enamorados-secretos">Enamorados secretos</button>
+      <button type="button" class="chip" data-tag="destino-atado">Hilo rojo / destino</button>
+      <button type="button" class="chip" data-tag="correspondencia">Cartas y salones</button>
+      <button type="button" class="chip" data-tag="mala-relacion">Mala relación</button>
+      <button type="button" class="chip" data-tag="enemigos-a-amantes">Rivales y orgullo</button>
+      <button type="button" class="chip" data-tag="traicion-y-deuda">Traición y deudas</button>
+      <button type="button" class="chip" data-tag="obsidion-gotica">Obsesión gótica</button>
+      <button type="button" class="chip" data-tag="despedida-amarga">Despedida / ex</button>
+      <button type="button" class="chip" data-tag="folklore">Folklore oscuro</button>
+      <button type="button" class="chip" data-tag="bosque-maldito">Bosque y espíritus</button>
+      <button type="button" class="chip" data-tag="corte-real">Corte y coronas</button>
+      <button type="button" class="chip" data-tag="pacto-sobrenatural">Pactos y maldiciones</button>
+      <button type="button" class="chip" data-tag="reliquias-y-ruinas">Ruinas y alquimia</button>
+      <button type="button" class="chip" data-tag="cotidiano">Recuentos</button>
+      <button type="button" class="chip" data-tag="lluvia-y-cafe">Lluvia y cafés</button>
+      <button type="button" class="chip" data-tag="viaje-y-exilio">Exilio y puertos</button>
+      <button type="button" class="chip" data-tag="academias-y-tinta">Academias y tinta</button>
+      <button type="button" class="chip" data-tag="nocturno">Vigilia nocturna</button>
+    </div>
+
+    <div class="muro-meta">
+      <span id="contador-muro" class="contador-muro">0 personajes</span>
+      <span id="aviso-inicio" class="aviso-inline oculto" role="status"></span>
+    </div>
+
+    <!-- Ficha única para publicar / editar personaje -->
+    <section id="publicar-box" class="ficha-publicar oculto" aria-label="Publicar personaje">
+      <div class="ficha-header">
+        <h3 id="titulo-ficha-publicar">Publicar personaje</h3>
+        <button type="button" id="btn-cancelar-publicar" class="btn-ghost">✕</button>
+      </div>
+
+      <form id="form-publicar-personaje" class="ficha-grid">
+        <input type="hidden" id="pub-edit-id">
+
+        <label>
+          Nombre del personaje
+          <input type="text" id="pub-nombre" required placeholder="Ej: Davide">
+        </label>
+
+        <label>
+          Categoría
+          <select id="pub-tag">
+            <option value="romance">Romance de época</option>
+            <option value="amor-prohibido">Amor prohibido</option>
+            <option value="enamorados-secretos">Enamorados secretos</option>
+            <option value="destino-atado">Hilo rojo / destino</option>
+            <option value="correspondencia">Cartas y salones</option>
+            <option value="mala-relacion">Mala relación</option>
+            <option value="enemigos-a-amantes">Rivales y orgullo</option>
+            <option value="traicion-y-deuda">Traición y deudas</option>
+            <option value="obsidion-gotica">Obsesión gótica</option>
+            <option value="despedida-amarga">Despedida / ex</option>
+            <option value="folklore">Folklore oscuro</option>
+            <option value="bosque-maldito">Bosque y espíritus</option>
+            <option value="corte-real">Corte y coronas</option>
+            <option value="pacto-sobrenatural">Pactos y maldiciones</option>
+            <option value="reliquias-y-ruinas">Ruinas y alquimia</option>
+            <option value="cotidiano">Recuentos</option>
+            <option value="lluvia-y-cafe">Lluvia y cafés</option>
+            <option value="viaje-y-exilio">Exilio y puertos</option>
+            <option value="academias-y-tinta">Academias y tinta</option>
+            <option value="nocturno">Vigilia nocturna</option>
+          </select>
+        </label>
+
+        <label>
+          Tono / ritmo
+          <select id="pub-tono">
+            <option value="lento-poetico">Lento y poético</option>
+            <option value="tenso-cortante">Tenso y cortante</option>
+            <option value="tierno-paciente">Tierno y paciente</option>
+            <option value="dramatico-teatral">Dramático y teatral</option>
+            <option value="seco-ironico">Seco y reservado</option>
+          </select>
+        </label>
+
+        <label>
+          Creador (opcional)
+          <input type="text" id="pub-autor" placeholder="Ej: @tu_usuario">
+        </label>
+
+        <label class="campo-foto campo-ancho">
+          Foto del personaje (se comprime automáticamente)
+          <input type="file" id="pub-imagen" accept="image/*">
+          <img id="pub-preview" class="pub-preview oculto" alt="Vista previa del personaje">
+        </label>
+
+        <label class="campo-ancho">
+          Saludo inicial
+          <input type="text" id="pub-saludo" placeholder="Ej: *Te observa en silencio* ¿Llegaste tarde?">
+        </label>
+
+        <label class="campo-ancho">
+          Personalidad / Prompt
+          <textarea id="pub-prompt" rows="3" required placeholder="Quién es, cómo habla, si usa *acciones*..."></textarea>
+        </label>
+
+        <div class="fila-botones campo-ancho">
+          <button type="submit" id="btn-submit-publicar" class="btn-primary">Publicar en el muro</button>
+          <button type="button" id="btn-cancelar-publicar-2" class="btn-ghost">Cancelar</button>
+        </div>
+      </form>
+    </section>
+
+    <div id="muro-personajes" class="masonry-grid"></div>
+  </section>
+
+  <!-- VISTA DE CHAT -->
+  <div id="vista-chat" class="layout oculto">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="logo.png" alt="Cocci" class="brand-logo">
+      </div>
+
+      <button type="button" id="btn-volver-inicio" class="btn-ghost">← Tablero</button>
+      <button type="button" id="btn-nuevo-personaje" class="btn-primary">+ Crear personaje</button>
+      <button type="button" id="btn-mi-oc" class="btn-secondary">👤 Mi perfil (OC)</button>
+      <button type="button" id="btn-cerrar-sesion-chat" class="btn-ghost">Cerrar sesión</button>
+
+      <div class="seccion-titulo">Con quienes has hablado</div>
+      <div id="indice-conversaciones" class="indice-conversaciones"></div>
+
+      <div class="seccion-titulo">Personajes</div>
+      <div id="lista-personajes" class="lista-personajes"></div>
+    </aside>
+
+    <main class="chat-panel">
+      <header class="topbar">
+        <div class="personaje-info">
+          <div id="avatar-activo" class="avatar">C</div>
+          <div>
+            <div id="nombre-activo" class="nombre">Personaje</div>
+            <div id="estado-activo" class="estado">En línea</div>
+          </div>
+        </div>
+        <div class="topbar-acciones">
+          <select id="selector-chat" class="selector-chat" title="Escena / chat actual"></select>
+          <button type="button" id="btn-nuevo-chat" class="btn-ghost">+ Escena</button>
+          <button type="button" id="btn-renombrar-chat" class="btn-ghost">Renombrar</button>
+          <button type="button" id="btn-borrar-chat" class="btn-ghost">Quitar escena</button>
+          <button type="button" id="btn-duplicar-activo" class="btn-ghost">Duplicar</button>
+          <button type="button" id="btn-editar-activo" class="btn-ghost">✏️ Editar</button>
+          <button type="button" id="btn-borrar-activo" class="btn-ghost">🗑️ Borrar</button>
+          <button type="button" id="btn-regenerar" class="btn-ghost">↻ Regenerar</button>
+          <button type="button" id="btn-reiniciar-chat" class="btn-ghost">🧹 Reiniciar</button>
+          <button type="button" id="btn-memoria" class="btn-ghost">🧠 Memoria</button>
+          <button type="button" id="btn-config" class="btn-ghost">⚙️ API Key</button>
+        </div>
+      </header>
+
+      <div id="aviso-sistema" class="aviso-sistema oculto" role="status"></div>
+
+      <section id="config-box" class="panel-desplegable oculto">
+        <label>
+          API Key de Gemini (Google AI Studio):
+          <input type="password" id="api-key" placeholder="Pega tu API key aquí">
+        </label>
+        <div class="fila-botones">
+          <button type="button" id="btn-guardar-config" class="btn-primary">Guardar API Key</button>
+          <span id="estado-api-key" class="estado-api">Sin clave guardada</span>
+        </div>
+      </section>
+
+      <section id="memoria-box" class="panel-desplegable oculto">
+        <label>
+          Memoria de este chat (hechos puntuales que la IA no debe inventar ni olvidar en esta escena):
+          <textarea id="memoria-texto" rows="4" placeholder="Ej: Hoy es martes. Tiene una cicatriz en la mano izquierda. Aún no sabe que llegamos de noche."></textarea>
+        </label>
+        <div class="fila-botones">
+          <button type="button" id="btn-guardar-memoria" class="btn-primary">Guardar memoria del chat</button>
+          <button type="button" id="btn-limpiar-memoria" class="btn-ghost">Limpiar</button>
+        </div>
+      </section>
+
+      <section id="crear-box" class="panel-desplegable oculto">
+        <h3>Nuevo personaje</h3>
+        <label>Nombre: <input type="text" id="nuevo-nombre" placeholder="Ej: Davide"></label>
+        <label>Saludo inicial: <input type="text" id="nuevo-saludo" placeholder="Ej: *Te mira en silencio antes de hablar* ¿Llegaste tarde otra vez?"></label>
+        <label>Personalidad / Prompt:
+          <textarea id="nuevo-prompt" rows="3" placeholder="Quién es, cómo habla, si usa *acciones*..."></textarea>
+        </label>
+        <div class="fila-botones">
+          <button type="button" id="btn-guardar-personaje" class="btn-primary">Crear</button>
+          <button type="button" id="btn-cancelar-personaje" class="btn-ghost">Cancelar</button>
+        </div>
+      </section>
+
+      <section id="oc-box" class="panel-desplegable oculto">
+        <h3>Mi perfil (OC / Persona)</h3>
+        <label>Nombre de tu OC: <input type="text" id="oc-nombre" placeholder="Ej: Elena"></label>
+        <label>Descripción (cómo eres y cómo te deben tratar):
+          <textarea id="oc-desc" rows="3" placeholder="Ej: Tengo 19 años, soy reservada y aprendiz de botánica. Trata a mi personaje con respeto y algo de misterio."></textarea>
+        </label>
+        <div class="fila-botones">
+          <button type="button" id="btn-guardar-oc" class="btn-primary">Guardar mi OC</button>
+          <button type="button" id="btn-cerrar-oc" class="btn-ghost">Cerrar</button>
+        </div>
+      </section>
+
+      <div id="mensajes" class="mensajes"></div>
+
+      <footer class="composer">
+        <input type="text" id="input-mensaje" placeholder="Escribe un mensaje o *acción*..." autocomplete="off">
+        <button type="button" id="btn-enviar" class="btn-primary">Enviar</button>
+      </footer>
+    </main>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="app.js"></script>
+</body>
+</html>
