@@ -2,7 +2,8 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0e0f15">
   <title>Cocci</title>
   <link rel="icon" type="image/png" href="logo.png">
   <link rel="stylesheet" href="style.css">
@@ -11,25 +12,28 @@
   <!-- PANTALLA DE ACCESO -->
   <section id="vista-auth" class="auth-wrap">
     <div class="auth-card">
+      <div class="auth-badge">Estudio de Roleplay</div>
       <img src="logo.png" alt="Cocci" class="brand-logo auth-logo">
+      <h1 class="auth-title">Cocci</h1>
+      <p class="auth-sub">Escenas vivas, personajes con memoria y un ritmo que no espera a que adivines qué decir.</p>
       <button type="button" id="btn-google-login" class="btn-primary auth-btn">
-        Iniciar sesión con Google
+        Continuar con Google
       </button>
       <button type="button" id="btn-entrar-local" class="btn-ghost auth-btn">
-        Entrar en modo local (sin cuenta)
+        Entrar en modo local
       </button>
       <div id="auth-estado" class="auth-estado oculto"></div>
     </div>
   </section>
 
-  <!-- PORTADA ESTILO PINTEREST -->
+  <!-- PORTADA / DESCUBRIR -->
   <section id="vista-inicio" class="inicio-wrap oculto">
     <header class="inicio-header">
       <div class="inicio-brand">
         <img src="logo.png" alt="Cocci" class="brand-logo header-logo">
         <div>
           <h1 class="inicio-titulo">Cocci</h1>
-          <p class="inicio-sub">Tablero de personajes creados</p>
+          <p class="inicio-sub">Tablero de personajes y escenas</p>
         </div>
       </div>
 
@@ -39,17 +43,15 @@
 
       <div class="inicio-controles">
         <span id="usuario-correo-inicio" class="usuario-pill oculto"></span>
-        <button type="button" id="btn-ir-crear" class="btn-primary">+ Publicar personaje</button>
-        <button type="button" id="btn-exportar-json" class="btn-ghost">Exportar JSON</button>
-        <button type="button" id="btn-importar-json" class="btn-ghost">Importar JSON</button>
-        <input type="file" id="input-importar-json" accept="application/json,.json" class="oculto">
-        <button type="button" id="btn-abrir-chat" class="btn-ghost">Ir al chat</button>
-        <button type="button" id="btn-cerrar-sesion" class="btn-ghost">Cerrar sesión</button>
+        <span id="estado-sync-inicio" class="sync-pill">Local</span>
+        <button type="button" id="btn-ir-crear" class="btn-primary">+ Crear</button>
+        <button type="button" id="btn-abrir-chat" class="btn-secondary">Chat activo</button>
+        <button type="button" id="btn-cerrar-sesion" class="btn-ghost">Salir</button>
       </div>
     </header>
 
-    <div id="filtros-genero" class="filtros-bar">
-      <button type="button" class="chip activo" data-tag="todos">Todos</button>
+    <div id="filtros-genero" class="filtros-bar" role="tablist" aria-label="Categorías">
+      <button type="button" class="chip activo" data-tag="todos">Para ti</button>
       <button type="button" class="chip" data-tag="guardados">★ Guardados</button>
       <button type="button" class="chip" data-tag="romance">Romance de época</button>
       <button type="button" class="chip" data-tag="amor-prohibido">Amor prohibido</button>
@@ -81,7 +83,7 @@
     <!-- Ficha única para publicar / editar personaje -->
     <section id="publicar-box" class="ficha-publicar oculto" aria-label="Publicar personaje">
       <div class="ficha-header">
-        <h3 id="titulo-ficha-publicar">Publicar personaje</h3>
+        <h3 id="titulo-ficha-publicar">Crear personaje</h3>
         <button type="button" id="btn-cancelar-publicar" class="btn-ghost">✕</button>
       </div>
 
@@ -152,7 +154,7 @@
         </label>
 
         <div class="fila-botones campo-ancho">
-          <button type="submit" id="btn-submit-publicar" class="btn-primary">Publicar en el muro</button>
+          <button type="submit" id="btn-submit-publicar" class="btn-primary">Guardar en el muro</button>
           <button type="button" id="btn-cancelar-publicar-2" class="btn-ghost">Cancelar</button>
         </div>
       </form>
@@ -163,17 +165,20 @@
 
   <!-- VISTA DE CHAT -->
   <div id="vista-chat" class="layout oculto">
-    <aside class="sidebar">
+    <div id="drawer-backdrop" class="drawer-backdrop oculto"></div>
+
+    <aside id="sidebar-chat" class="sidebar">
       <div class="brand">
         <img src="logo.png" alt="Cocci" class="brand-logo">
+        <button type="button" id="btn-cerrar-drawer" class="btn-ghost solo-movil">✕</button>
       </div>
 
-      <button type="button" id="btn-volver-inicio" class="btn-ghost">← Tablero</button>
+      <button type="button" id="btn-volver-inicio" class="btn-ghost">← Descubrir</button>
       <button type="button" id="btn-nuevo-personaje" class="btn-primary">+ Crear personaje</button>
       <button type="button" id="btn-mi-oc" class="btn-secondary">👤 Mi perfil (OC)</button>
       <button type="button" id="btn-cerrar-sesion-chat" class="btn-ghost">Cerrar sesión</button>
 
-      <div class="seccion-titulo">Con quienes has hablado</div>
+      <div class="seccion-titulo">Escenas activas</div>
       <div id="indice-conversaciones" class="indice-conversaciones"></div>
 
       <div class="seccion-titulo">Personajes</div>
@@ -183,47 +188,79 @@
     <main class="chat-panel">
       <header class="topbar">
         <div class="personaje-info">
+          <button type="button" id="btn-abrir-drawer" class="btn-ghost solo-movil" aria-label="Abrir menú">☰</button>
           <div id="avatar-activo" class="avatar">C</div>
-          <div>
+          <div class="personaje-meta">
             <div id="nombre-activo" class="nombre">Personaje</div>
-            <div id="estado-activo" class="estado">En línea</div>
+            <div class="sub-estado-fila">
+              <span id="estado-activo" class="estado oculto"></span>
+              <span id="estado-sync-chat" class="sync-pill">Local</span>
+            </div>
           </div>
         </div>
+
         <div class="topbar-acciones">
-          <select id="selector-chat" class="selector-chat" title="Escena / chat actual"></select>
+          <select id="selector-chat" class="selector-chat" title="Escena actual"></select>
+          <button type="button" id="btn-iniciativa-ahora" class="btn-secondary" title="Que el personaje tome la iniciativa">✦ Iniciativa</button>
           <button type="button" id="btn-nuevo-chat" class="btn-ghost">+ Escena</button>
+          <button type="button" id="btn-bifurcar-chat" class="btn-ghost">⑂ Bifurcar</button>
           <button type="button" id="btn-renombrar-chat" class="btn-ghost">Renombrar</button>
-          <button type="button" id="btn-borrar-chat" class="btn-ghost">Quitar escena</button>
+          <button type="button" id="btn-borrar-chat" class="btn-ghost">Quitar</button>
           <button type="button" id="btn-duplicar-activo" class="btn-ghost">Duplicar</button>
           <button type="button" id="btn-editar-activo" class="btn-ghost">✏️ Editar</button>
           <button type="button" id="btn-borrar-activo" class="btn-ghost">🗑️ Borrar</button>
           <button type="button" id="btn-regenerar" class="btn-ghost">↻ Regenerar</button>
           <button type="button" id="btn-reiniciar-chat" class="btn-ghost">🧹 Reiniciar</button>
           <button type="button" id="btn-memoria" class="btn-ghost">🧠 Memoria</button>
-          <button type="button" id="btn-config" class="btn-ghost">⚙️ API Key</button>
+          <button type="button" id="btn-config" class="btn-ghost">⚙️ Ajustes</button>
         </div>
       </header>
 
       <div id="aviso-sistema" class="aviso-sistema oculto" role="status"></div>
 
       <section id="config-box" class="panel-desplegable oculto">
+        <h3>Ajustes de escena e IA</h3>
+        <div class="grid-2-col">
+          <label>
+            Iniciativa del personaje
+            <select id="select-iniciativa">
+              <option value="baja">Baja (responde y deja espacio)</option>
+              <option value="media">Media (propone giros y preguntas)</option>
+              <option value="alta">Alta (muy proactivo, toma decisiones)</option>
+            </select>
+          </label>
+          <label>
+            Ventana de memoria corta
+            <select id="select-ventana-memoria">
+              <option value="12">12 mensajes (ágil)</option>
+              <option value="20">20 mensajes (equilibrada)</option>
+              <option value="32">32 mensajes (profunda)</option>
+            </select>
+          </label>
+        </div>
         <label>
           API Key de Gemini (Google AI Studio):
           <input type="password" id="api-key" placeholder="Pega tu API key aquí">
         </label>
         <div class="fila-botones">
-          <button type="button" id="btn-guardar-config" class="btn-primary">Guardar API Key</button>
+          <button type="button" id="btn-guardar-config" class="btn-primary">Guardar ajustes</button>
           <span id="estado-api-key" class="estado-api">Sin clave guardada</span>
         </div>
       </section>
 
       <section id="memoria-box" class="panel-desplegable oculto">
+        <h3>Memoria de este chat</h3>
         <label>
-          Memoria de este chat (hechos puntuales que la IA no debe inventar ni olvidar en esta escena):
-          <textarea id="memoria-texto" rows="4" placeholder="Ej: Hoy es martes. Tiene una cicatriz en la mano izquierda. Aún no sabe que llegamos de noche."></textarea>
+          Hechos fijos / anclados (nunca se olvidan):
+          <textarea id="memoria-texto" rows="3" placeholder="Ej: Hoy es martes. Tiene una cicatriz en la mano izquierda."></textarea>
+        </label>
+        <label>
+          Resumen episódico automático (se actualiza cada pocos turnos):
+          <textarea id="memoria-resumen" rows="3" placeholder="Aquí se acumula el resumen de la historia..."></textarea>
         </label>
         <div class="fila-botones">
-          <button type="button" id="btn-guardar-memoria" class="btn-primary">Guardar memoria del chat</button>
+          <button type="button" id="btn-guardar-memoria" class="btn-primary">Guardar memoria</button>
+          <button type="button" id="btn-resumir-ahora" class="btn-secondary">Resumir escena ahora</button>
           <button type="button" id="btn-limpiar-memoria" class="btn-ghost">Limpiar</button>
         </div>
       </section>
@@ -231,7 +268,7 @@
       <section id="crear-box" class="panel-desplegable oculto">
         <h3>Nuevo personaje</h3>
         <label>Nombre: <input type="text" id="nuevo-nombre" placeholder="Ej: Davide"></label>
-        <label>Saludo inicial: <input type="text" id="nuevo-saludo" placeholder="Ej: *Te mira en silencio antes de hablar* ¿Llegaste tarde otra vez?"></label>
+        <label>Saludo inicial: <input type="text" id="nuevo-saludo" placeholder="Ej: *Te mira en silencio antes de hablar* ¿Llegaste tarde?"></label>
         <label>Personalidad / Prompt:
           <textarea id="nuevo-prompt" rows="3" placeholder="Quién es, cómo habla, si usa *acciones*..."></textarea>
         </label>
@@ -245,7 +282,7 @@
         <h3>Mi perfil (OC / Persona)</h3>
         <label>Nombre de tu OC: <input type="text" id="oc-nombre" placeholder="Ej: Elena"></label>
         <label>Descripción (cómo eres y cómo te deben tratar):
-          <textarea id="oc-desc" rows="3" placeholder="Ej: Tengo 19 años, soy reservada y aprendiz de botánica. Trata a mi personaje con respeto y algo de misterio."></textarea>
+          <textarea id="oc-desc" rows="3" placeholder="Ej: Reservada, aprendiz de botánica..."></textarea>
         </label>
         <div class="fila-botones">
           <button type="button" id="btn-guardar-oc" class="btn-primary">Guardar mi OC</button>
