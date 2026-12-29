@@ -775,6 +775,36 @@ html, body {
 .solo-movil {
   display: none;
 }
+@media (max-width: 820px) {
+  .topbar {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 10px 12px;
+    position: relative;
+  }
+
+  .topbar-acciones {
+    position: fixed;
+    top: 64px;
+    right: 12px;
+    left: 12px;
+    max-height: 62dvh;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+    border-radius: 16px;
+    background: var(--bg-2);
+    border: 1px solid var(--border);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+    z-index: 35;
+  }
+
+  .topbar-acciones .selector-chat {
+    grid-column: 1 / -1;
+  }
+}
 
 .drawer-backdrop {
   position: fixed;
