@@ -1,8 +1,9 @@
 const SUPABASE_URL = "https://ujvtacoczgkiwnawhujj.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_W77uTWIqIxCx4vvCj7b9vQ_oH0WZeIA";
+const EDGE_CHAT_URL = `${SUPABASE_URL}/functions/v1/cocci-chat`;
 const STORAGE_BASE_KEY = "app_roleplay_v3";
 const TABLA_NUBE = "cocci_estados";
-const GEMINI_MODEL = "gemini-flash-latest";
+const GEMINI_MODEL = "gemini-2.5-flash";
 
 const SALUDO_POR_DEFECTO =
   "*La tarde cae despacio sobre Antigua Asti y el aroma a papel viejo y lluvia tibia llena el salón.* Aquí empieza nuestra escena.";
@@ -216,7 +217,7 @@ async function sincronizarNubeAhora() {
       user_id: usuarioActual.id,
       estado: {
         ...estadoApp,
-        apiKey: "" // Nunca enviamos claves sensibles a la tabla pública
+        apiKey: ""
       },
       actualizado_en: new Date().toISOString()
     };
@@ -275,7 +276,7 @@ function guardarLocal(silencioso = false) {
   try {
     localStorage.setItem(claveStorageUsuario(), JSON.stringify(estadoApp));
     return true;
-  } catch (e) {
+  } catch {
     if (!silencioso) {
       mostrarAviso("Espacio local lleno. Se conservará lo posible en la nube si iniciaste sesión.");
     }
@@ -626,7 +627,7 @@ function renderChat() {
 
   if (elApi) elApi.value = estadoApp.apiKey || "";
   if (elEstadoApiKey) {
-    elEstadoApiKey.textContent = estadoApp.apiKey ? "Clave guardada en este navegador" : "Sin clave guardada";
+    elEstadoApiKey.textContent = "IA gratuita activa vía Cocci (sin clave requerida)";
   }
   if (elMem) elMem.value = chat.memoria || "";
   if (elRes) elRes.value = chat.resumen || "";
@@ -853,61 +854,74 @@ ${resumenEpisodico}
 `.trim();
 }
 
-function traducirErrorGemini(status, rawText) {
-  if (status === 400 || status === 403) return "API Key inválida o sin permisos en Gemini.";
-  if (status === 429) return "Límite de cuota alcanzado en Gemini. Espera un momento.";
-  return `Error ${status}: ${rawText.slice(0, 140)}`;
+async function obtenerHeadersEdgeFunction() {
+  const headers = {
+    "Content-Type": "application/json",
+    apikey: SUPABASE_ANON_KEY
+  };
+  try {
+    if (sb) {
+      const { data } = await sb.auth.getSession();
+      const token = data?.session?.access_token;
+      headers.Authorization = `Bearer ${token || SUPABASE_ANON_KEY}`;
+    } else {
+      headers.Authorization = `Bearer ${SUPABASE_ANON_KEY}`;
+    }
+  } catch {
+    headers.Authorization = `Bearer ${SUPABASE_ANON_KEY}`;
+  }
+  return headers;
 }
 
 async function llamarGemini(systemText, contents, maxTokens = 2048, temp = 0.92) {
-  if (!estadoApp.apiKey) {
-    throw new Error("Falta tu API Key en Ajustes.");
-  }
-  const modelos = [GEMINI_MODEL, "gemini-flash-lite-latest"];
-  let ultimoError = null;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
+  try {
+    const headers = await obtenerHeadersEdgeFunction();
+    const res = await fetch(EDGE_CHAT_URL, {
+      method: "POST",
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: GEMINI_MODEL,
+        systemInstruction: { parts: [{ text: systemText }] },
+        generationConfig: { maxOutputTokens: maxTokens, temperature: temp },
+        contents
+      })
+    });
+    clearTimeout(timeoutId);
 
-  for (const modelo of modelos) {
-    for (let intento = 0; intento < 2; intento++) {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 25000);
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(estadoApp.apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: controller.signal,
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemText }] },
-              generationConfig: { maxOutputTokens: maxTokens, temperature: temp },
-              contents
-            })
-          }
-        );
-        clearTimeout(timeoutId);
-        if (res.ok) {
-          const data = await res.json();
-          return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "No recibí respuesta.";
-        }
-        const err = await res.text();
-        ultimoError = new Error(traducirErrorGemini(res.status, err));
-        if (res.status !== 503) throw ultimoError;
-        await new Promise((r) => setTimeout(r, 1200 * (intento + 1)));
-      } catch (err) {
-        clearTimeout(timeoutId);
-        if (err?.name === "AbortError") {
-          ultimoError = new Error("La respuesta tardó demasiado.");
-          continue;
-        }
-        throw err;
-      }
+    const raw = await res.text();
+    let data = {};
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      data = { error: raw };
     }
+
+    if (!res.ok) {
+      const msg = data?.error || data?.message || `Error ${res.status}`;
+      throw new Error(String(msg).slice(0, 180));
+    }
+
+    const textoRespuesta =
+      data?.text ??
+      data?.reply ??
+      data?.candidates?.[0]?.content?.parts?.[0]?.text ??
+      "";
+
+    return String(textoRespuesta).trim() || "No recibí respuesta.";
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (err?.name === "AbortError") {
+      throw new Error("La respuesta tardó demasiado.");
+    }
+    throw err;
   }
-  throw ultimoError;
 }
 
 async function actualizarResumenEpisodico(personaje, chat) {
-  if (!estadoApp.apiKey || !chat || chat.historial.length < 8) return;
+  if (!chat || chat.historial.length < 8) return;
   const muestra = chat.historial
     .slice(-14)
     .map((m) => `${m.rol === "user" ? "OC" : personaje.nombre}: ${m.texto}`)
