@@ -3,6 +3,8 @@ const SUPABASE_ANON_KEY = "sb_publishable_W77uTWIqIxCx4vvCj7b9vQ_oH0WZeIA";
 const EDGE_CHAT_URL = `${SUPABASE_URL}/functions/v1/cocci-chat`;
 const STORAGE_BASE_KEY = "app_roleplay_v3";
 const TABLA_NUBE = "cocci_estados";
+const TABLA_BOTS_PUBLICOS = "cocci_personajes_publicos";
+let botsPublicos = [];
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 const SALUDO_POR_DEFECTO =
@@ -242,6 +244,63 @@ async function cargarEstadoConNube() {
     setEstadoSync("Modo local", false);
     return;
   }
+  async function cargarBotsPublicos() {
+  if (!sb) return;
+  const { data, error } = await sb
+    .from(TABLA_BOTS_PUBLICOS)
+    .select("id, creador_id, nombre, tag, tono, autor, imagen, saludo, prompt")
+    .order("actualizado_en", { ascending: false });
+
+  if (error) return;
+
+  botsPublicos = (data || []).map((row) => {
+    const existente = estadoApp.personajes.find((p) => p.id === row.id);
+    return normalizarPersonaje({
+      id: row.id,
+      creadorId: row.creador_id,
+      nombre: row.nombre,
+      tag: row.tag,
+      tono: row.tono,
+      autor: row.autor,
+      imagen: row.imagen,
+      saludo: row.saludo,
+      prompt: row.prompt,
+      favorito: Boolean(existente?.favorito),
+      chatActivoId: existente?.chatActivoId || "chat_1",
+      chats: existente?.chats || [{ ...crearChatBase(row.saludo || SALUDO_POR_DEFECTO, "Escena 1"), id: "chat_1" }]
+    });
+  });
+
+  const idsPublicos = new Set(botsPublicos.map((b) => b.id));
+  const privados = estadoApp.personajes.filter((p) => !idsPublicos.has(p.id));
+  estadoApp.personajes = [...botsPublicos, ...privados];
+  if (!estadoApp.personajes.some((p) => p.id === estadoApp.activoId) && estadoApp.personajes[0]) {
+    estadoApp.activoId = estadoApp.personajes[0].id;
+  }
+}
+
+async function publicarBotEnMuro(personaje) {
+  if (!sb || !usuarioActual) return { ok: false, motivo: "sin_sesion" };
+  const fila = {
+    id: personaje.id,
+    creador_id: usuarioActual.id,
+    nombre: personaje.nombre,
+    tag: personaje.tag || "romance",
+    tono: personaje.tono || "lento-poetico",
+    autor: personaje.autor || "@anónimo",
+    imagen: personaje.imagen || "",
+    saludo: personaje.saludo || SALUDO_POR_DEFECTO,
+    prompt: personaje.prompt || "",
+    actualizado_en: new Date().toISOString()
+  };
+
+  const { error } = await sb
+    .from(TABLA_BOTS_PUBLICOS)
+    .upsert(fila, { onConflict: "id" });
+
+  if (error) return { ok: false, motivo: error.message };
+  return { ok: true };
+}
 
   setEstadoSync("Sincronizando...", false);
   try {
