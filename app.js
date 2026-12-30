@@ -1561,3 +1561,8 @@ iniciarAuth();
 
   window.addEventListener("resize", () => sincronizar(false));
 })();
+window.addEventListener("load", () => {
+  setTimeout(() => {
+    cargarBotsPublicos();
+  }, 1200);
+});
